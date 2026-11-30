@@ -82,19 +82,23 @@ func sifuSays(state string, r Row) string {
 	}
 }
 
-// sifuBubble renders Sifu talking: cat, name, speech bubble, and
-// the spinning slash while he thinks (the Ask panel uses thinking).
-func sifuBubble(state string, frame int, line string, thinking bool, t theme) string {
+// sifuBubble renders Sifu talking: cat (wearing the theme's
+// costume), speech bubble typing itself out, and the selected
+// spinner turning while he thinks (the Ask panel uses thinking).
+func sifuBubble(state string, frame int, line string, thinking bool, t theme, revealN, spinnerSet, themeIdx int) string {
 	spin := ""
 	if thinking {
-		spin = "  " + spinFrame(frame) + " Sifu is thinking…"
+		spin = "  " + spinnerFrame(spinnerSet, frame) + " Sifu is thinking…"
 	}
 	bubble := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color(t.border)).Padding(0, 1).
-		Render("Sifu says: " + line + spin)
-	return lipgloss.JoinHorizontal(lipgloss.Center,
-		lipgloss.NewStyle().Foreground(lipgloss.Color(t.accent)).Render(catFrame(state, t.stern, frame)),
-		"  ", bubble)
+		Render("Sifu says: " + revealText(line, revealN) + spin)
+	catSide := lipgloss.NewStyle().Foreground(lipgloss.Color(t.accent)).Render(catFrame(state, t.stern, frame))
+	if c := costume(themeIdx); c != "" && !t.stern {
+		catSide = lipgloss.JoinVertical(lipgloss.Center, catSide,
+			lipgloss.NewStyle().Foreground(lipgloss.Color(t.muted)).Render(c))
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Center, catSide, "  ", bubble)
 }
 
 func catState(rows []Row, cursor int) string {
@@ -147,11 +151,15 @@ type model struct {
 	scaleFrom     int
 	scaleTo       int
 	spin          int
+	spinnerSet    int
+	speechLine    string
+	speechN       int
+	purrs         int
 	w, h          int
 }
 
 func initialModel(p Provider) model {
-	m := model{provider: p, mode: "list"}
+	m := model{provider: p, mode: "list", speechN: 10000, purrs: loadPurrs()}
 	m.reload()
 	return m
 }
@@ -169,6 +177,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tickMsg:
 		m.spin++
+		// Typewriter: if Sifu's line changed, start typing it again.
+		if rows := m.visibleRows(); len(rows) > 0 {
+			line := sifuSays(catState(rows, m.cursor), rows[m.cursor])
+			if line != m.speechLine {
+				m.speechLine, m.speechN = line, 0
+			} else if m.speechN < len([]rune(line)) {
+				m.speechN += 4
+			}
+		}
 		return m, tick()
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -184,6 +201,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			default:
 				if len(msg.String()) == 1 {
 					m.filter += msg.String()
+				}
+				if m.filter == "dog" { // Sifu heard that.
+					m.typing, m.filter = false, ""
+					m.toast = "Sifu: *hiss* … he composes himself. Nothing happened."
 				}
 			}
 			m.cursor = 0
@@ -221,6 +242,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.filter = ""
 		case "t":
 			m.theme = (m.theme + 1) % len(themes)
+		case "v": // spinner zoo
+			m.spinnerSet = (m.spinnerSet + 1) % len(spinners)
+			m.toast = "Spinner: " + spinnerName(m.spinnerSet) + ". Sifu approves."
+		case "p": // pet Sifu
+			m.purrs = petSifu()
+			m.toast = fmt.Sprintf("You pet Sifu. He allows it. Purrs: %d", m.purrs)
+		case "m": // meow
+			m.toast = "Sifu: Meow. (Translation: the cluster can wait four seconds.)"
 		case "a":
 			if len(m.visibleRows()) > 0 {
 				r := m.visibleRows()[m.cursor]
@@ -313,8 +342,8 @@ func (m model) View() string {
 	if !t.stern {
 		// Sifu talks: bubble beside the cat, mouth animating on the
 		// tick, slash spinning while he thinks in the Ask panel.
-		bubble := sifuBubble(state, m.spin, sifuSays(state, sel), m.mode == "ask", t)
-		header = bubble + "\n" + header + muted.Render("   "+spinFrame(m.spin))
+		bubble := sifuBubble(state, m.spin, sifuSays(state, sel), m.mode == "ask", t, m.speechN, m.spinnerSet, m.theme)
+		header = bubble + "\n" + header + muted.Render("   "+spinnerFrame(m.spinnerSet, m.spin))
 	}
 	b.WriteString(header + "\n")
 	b.WriteString(muted.Render(strings.Repeat("─", 78)) + "\n")
@@ -322,7 +351,8 @@ func (m model) View() string {
 	switch m.mode {
 	case "help":
 		b.WriteString("Keys: 1-5 views · j/k move · a Ask K67 · l logs · s scale (deployments)\n")
-		b.WriteString("      x delete pod · t theme · / filter · ? help · esc back · q quit\n")
+		b.WriteString("      x delete pod · t theme · v spinner zoo · p pet Sifu · m meow\n")
+		b.WriteString("      / filter · ? help · esc back · q quit · (try filtering for a dog)\n")
 		b.WriteString("Every change goes through a preview. y confirms, anything else cancels.\n")
 		b.WriteString("AI in v0.1 is a local rule engine: no network, no keys, Secrets never leave.\n")
 	case "logs":
@@ -352,10 +382,18 @@ func (m model) View() string {
 		}
 	default: // list
 		rows := m.visibleRows()
-		b.WriteString(fmt.Sprintf("%-34s %-7s %-18s %-9s %-6s %s\n", "NAME", "READY", "STATUS", "RESTARTS", "AGE", "EXTRA"))
+		isPods := views[m.view] == "pods"
+		if isPods {
+			b.WriteString(fmt.Sprintf("%-30s %-20s %-7s %-18s %-9s %s\n", "NAME", "SIFU CALLS IT", "READY", "STATUS", "RESTARTS", "AGE"))
+		} else {
+			b.WriteString(fmt.Sprintf("%-34s %-7s %-18s %-9s %-6s %s\n", "NAME", "READY", "STATUS", "RESTARTS", "AGE", "EXTRA"))
+		}
 		for i, r := range rows {
 			cur := "  "
 			line := fmt.Sprintf("%-34s %-7s %-18s %-9d %-6s %s", trunc(r.Name, 34), r.Ready, "● "+r.Status, r.Restarts, r.Age, r.Extra)
+			if isPods {
+				line = fmt.Sprintf("%-30s %-20s %-7s %-18s %-9d %s", trunc(r.Name, 30), trunc(nickname(r), 20), r.Ready, "● "+r.Status, r.Restarts, r.Age)
+			}
 			if i == m.cursor {
 				cur = "▸ "
 				line = lipgloss.NewStyle().Background(lipgloss.Color(t.sel)).Render(line)
@@ -374,6 +412,9 @@ func (m model) View() string {
 					bad++
 				}
 			}
+			if bad == 0 {
+				b.WriteString("\n" + lipgloss.NewStyle().Foreground(lipgloss.Color(t.accent)).Render(celebration(m.spin)) + "\n")
+			}
 			b.WriteString(muted.Render(fmt.Sprintf("\n%d %s · %d behaving · %d needing a human", len(rows), views[m.view], len(rows)-bad, bad)) + "\n")
 		}
 	}
@@ -384,7 +425,7 @@ func (m model) View() string {
 	if m.toast != "" {
 		b.WriteString("\n" + lipgloss.NewStyle().Foreground(lipgloss.Color(t.accent)).Render("» "+m.toast) + "\n")
 	}
-	b.WriteString(muted.Render("\n[1-5] views · [a] ask K67 · [l] logs · [s] scale · [x] delete · [t] theme · [/] filter · [?] help · [q] quit"))
+	b.WriteString(muted.Render("\n[1-5] views · [a] ask · [l] logs · [s] scale · [x] delete · [t] theme · [v] spinner · [p] pet Sifu · [m] meow · [/] filter · [q] quit"))
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(t.border)).
 		Padding(1, 2).Render(b.String())
 }
@@ -417,6 +458,17 @@ func wordWrap(s string, w int) string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "pet" {
+		n := petSifu()
+		fmt.Println(cat("happy", false))
+		fmt.Printf("You pet Sifu. He allows it. Purrs: %d\n", n)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "meow" {
+		fmt.Println(cat("happy", false))
+		fmt.Println("Sifu: Meow. (Translation: the cluster can wait four seconds.)")
+		return
+	}
 	demo := flag.Bool("demo", false, "force the demo cluster")
 	ns := flag.String("namespace", "default", "namespace for a real cluster")
 	once := flag.String("once", "", "non-interactive: render one view (pods|deployments|services|nodes|events), or 'diagnose <pod-status>'")

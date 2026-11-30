@@ -13,7 +13,7 @@ when it is happy.
 
 ## Status
 
-v0.2.0 — Sifu edition, 2026-11-30. (v0.1 built 2026-11-27.) Working TUI, demo cluster built in, real
+v0.3.0 — Fun Pack, 2026-11-30. (v0.2.0 Sifu edition, v0.1 built 2026-11-27.) Working TUI, demo cluster built in, real
 clusters through your existing `kubectl` when one is reachable.
 
 ## Run it
@@ -48,6 +48,8 @@ go test ./...
 | `s` | Scale a Deployment — preview first, `y` to confirm |
 | `x` | Delete a Pod — preview first, `y` to confirm |
 | `t` | Theme: Cat Café → Moonlight Cat → Space Cat → Stern Mode |
+| `v` | Spinner zoo: slash → yarn → paws → fish → moon |
+| `p` / `m` | Pet Sifu / meow |
 | `/` | Filter |
 | `?` | Help |
 | `q` | Quit |
@@ -64,6 +66,19 @@ the slash spins beside him: `/ - \ |`.
 States: `( o.o )` purring, `( @.@ )` dizzy (crash loops), `( -.- ) zZ`
 sleepy, `( O.O )` alarmed. Stern Mode hides Sifu and the jokes,
 for screen shares and serious rooms.
+
+## The Fun Pack (v0.3)
+
+- **Typewriter Sifu** — his speech bubble types itself out, mouth moving
+- **Spinner zoo** — press `v`: slash, yarn, paws, fish, moon
+- **Pod nicknames** — a "SIFU CALLS IT" column: the crash looper is
+  Sir Tripsalot, the OOM pod is Snack Overflow, the pending pod is
+  Still Choosing a Sofa. Cosmetic only; real names are never touched
+- **Celebrations** — a fully healthy view earns Sifu a happy spin
+- **Costumes** — Sifu wears the theme: apron, wizard hat, astronaut helmet
+- **`k67 pet` / `k67 meow`** — petting persists a purr counter in
+  `~/.k67/purrs`. Useless. Essential. (In the TUI: `p` and `m`)
+- **An easter egg** — try filtering for a dog
 
 ## Install
 

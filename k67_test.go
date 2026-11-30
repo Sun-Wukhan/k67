@@ -90,6 +90,59 @@ func TestSifuTalks(t *testing.T) {
 	}
 }
 
+func TestFunPackSpinners(t *testing.T) {
+	for set := range spinners {
+		if spinnerFrame(set, 0) == "" || spinnerName(set) == "" {
+			t.Fatalf("spinner set %d is broken", set)
+		}
+		// frames must cycle back to the start
+		if spinnerFrame(set, len(spinners[set].frames)) != spinnerFrame(set, 0) {
+			t.Fatalf("spinner set %d does not cycle", set)
+		}
+	}
+}
+
+func TestFunPackTypewriter(t *testing.T) {
+	if revealText("hello", 0) != "" || revealText("hello", 2) != "he" || revealText("hello", 99) != "hello" {
+		t.Fatal("typewriter reveal is wrong")
+	}
+	// runes, not bytes: the talking mouth glyph must not split
+	if revealText("aωb", 2) != "aω" {
+		t.Fatal("typewriter split a multi-byte rune")
+	}
+}
+
+func TestFunPackNicknames(t *testing.T) {
+	if nickname(Row{Status: "CrashLoopBackOff"}) != "Sir Tripsalot" {
+		t.Fatal("crash looper must be Sir Tripsalot")
+	}
+	if nickname(Row{Status: "OOMKilled"}) != "Snack Overflow" {
+		t.Fatal("OOM pod must be Snack Overflow")
+	}
+	r := Row{Name: "mystery-abc", Status: "Running"}
+	if nickname(r) == "" || nickname(r) != nickname(r) {
+		t.Fatal("pool nicknames must be non-empty and stable")
+	}
+}
+
+func TestFunPackCelebrationAndPets(t *testing.T) {
+	if !allHealthy([]Row{{Status: "Running"}, {Status: "Available"}}) {
+		t.Fatal("healthy set not detected")
+	}
+	if allHealthy([]Row{{Status: "Running"}, {Status: "Pending"}}) {
+		t.Fatal("pending pod must break the celebration")
+	}
+	dir := t.TempDir()
+	petFileOverride = dir + "/purrs"
+	defer func() { petFileOverride = "" }()
+	if petSifu() != 1 || petSifu() != 2 || loadPurrs() != 2 {
+		t.Fatal("purr counter must persist and increment")
+	}
+	if costume(0) == "" || costume(3) != "" {
+		t.Fatal("costumes: themes 0-2 wear one, Stern wears none")
+	}
+}
+
 func TestCatMascot(t *testing.T) {
 	c := cat("happy", false)
 	if !strings.Contains(c, "/\\_/\\") || !strings.Contains(c, "> ^ <") {
