@@ -1,0 +1,453 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+// ---- Sifu, the cat: chunky, simple, renders anywhere ----
+// K9s brought a dog. K67 brought a cat, and the cat is a master.
+// His name is Sifu. He talks, in a speech bubble, and while he is
+// thinking the slash spins: / - \ |
+var spinFrames = []string{"/", "-", "\\", "|"}
+
+func spinFrame(i int) string {
+	return spinFrames[((i%len(spinFrames))+len(spinFrames))%len(spinFrames)]
+}
+
+type tickMsg time.Time
+
+func tick() tea.Cmd {
+	return tea.Tick(140*time.Millisecond, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+// cat draws Sifu. frame animates his mouth while he talks:
+// even frames mouth closed ( o.o ), odd frames mouth open ( oωo ).
+func cat(state string, stern bool) string { return catFrame(state, stern, 0) }
+
+func catFrame(state string, stern bool, frame int) string {
+	if stern {
+		return ""
+	}
+	face := "( o.o )"
+	if frame%2 == 1 {
+		face = "( oωo )" // talking
+	}
+	switch state {
+	case "dizzy":
+		face = "( @.@ )"
+		if frame%2 == 1 {
+			face = "( @ω@ )"
+		}
+	case "sleepy":
+		face = "( -.- ) zZ"
+	case "alarmed":
+		face = "( O.O )"
+		if frame%2 == 1 {
+			face = "( OωO )"
+		}
+	}
+	return " /\\_/\\\n" + face + "\n > ^ <"
+}
+
+// sifuSays is Sifu's spoken line for the current situation.
+// Wisdom first, joke second, never instead of the facts.
+func sifuSays(state string, r Row) string {
+	switch state {
+	case "dizzy":
+		if strings.Contains(r.Status, "OOM") {
+			return "It ate beyond its bowl. Again. We shall speak of memory limits."
+		}
+		return "Again it falls. Again we watch. A crash loop is a lesson repeated until learned."
+	case "alarmed":
+		return "Ears up. Something in this cluster needs a human, now."
+	case "sleepy":
+		return "No pods to watch. A master rests, but keeps one eye open."
+	case "happy-ish":
+		if r.Status == "Pending" {
+			return "No node will take it. Even a cat refuses a sofa with no room."
+		}
+		if strings.Contains(r.Status, "ImagePull") {
+			return "The image is not where the cluster believes it is. Check the tag, young one."
+		}
+		return "Mostly purring. One or two wobbles remain. Patience."
+	default:
+		return "Patience. A healthy cluster needs no hero, only a witness."
+	}
+}
+
+// sifuBubble renders Sifu talking: cat, name, speech bubble, and
+// the spinning slash while he thinks (the Ask panel uses thinking).
+func sifuBubble(state string, frame int, line string, thinking bool, t theme) string {
+	spin := ""
+	if thinking {
+		spin = "  " + spinFrame(frame) + " Sifu is thinking…"
+	}
+	bubble := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color(t.border)).Padding(0, 1).
+		Render("Sifu says: " + line + spin)
+	return lipgloss.JoinHorizontal(lipgloss.Center,
+		lipgloss.NewStyle().Foreground(lipgloss.Color(t.accent)).Render(catFrame(state, t.stern, frame)),
+		"  ", bubble)
+}
+
+func catState(rows []Row, cursor int) string {
+	if len(rows) == 0 {
+		return "sleepy"
+	}
+	r := rows[cursor]
+	if strings.Contains(r.Status, "CrashLoop") || strings.Contains(r.Status, "OOM") {
+		return "dizzy"
+	}
+	for _, x := range rows {
+		if x.Status != "Running" && x.Status != "Available" && x.Status != "Ready" {
+			return "happy-ish"
+		}
+	}
+	return "happy"
+}
+
+// ---- Themes ----
+type theme struct {
+	name, bg, border, text, muted, accent, sel string
+	stern                                      bool
+}
+
+var themes = []theme{
+	{name: "Cat Café", border: "#c98aa6", text: "#fff0f4", muted: "#d8b4c2", accent: "#ffafcc", sel: "#4a2c3a"},
+	{name: "Moonlight Cat", border: "#8b7bb8", text: "#f2edff", muted: "#b8add6", accent: "#ffb86b", sel: "#3d3358"},
+	{name: "Space Cat", border: "#5f7adb", text: "#eaf0ff", muted: "#a8b6e0", accent: "#8ce99a", sel: "#27345e"},
+	{name: "Stern Mode", border: "#666666", text: "#e8e8e8", muted: "#9a9a9a", accent: "#e8e8e8", sel: "#2c2c2c", stern: true},
+}
+
+var views = []string{"pods", "deployments", "services", "nodes", "events"}
+
+type model struct {
+	provider Provider
+	view     int
+	rows     []Row
+	cursor   int
+	theme    int
+	mode     string // list | ask | logs | confirm | help | filter
+	diag     Diagnosis
+	logs     []string
+	toast    string
+	filter   string
+	typing   bool
+	// confirm state
+	confirmText   string
+	confirmAction func() string
+	scaleTarget   string
+	scaleFrom     int
+	scaleTo       int
+	spin          int
+	w, h          int
+}
+
+func initialModel(p Provider) model {
+	m := model{provider: p, mode: "list"}
+	m.reload()
+	return m
+}
+
+func (m *model) reload() {
+	m.rows = m.provider.Rows(views[m.view])
+	if m.cursor >= len(m.rows) {
+		m.cursor = 0
+	}
+}
+
+func (m model) Init() tea.Cmd { return tick() }
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tickMsg:
+		m.spin++
+		return m, tick()
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+	case tea.KeyMsg:
+		if m.typing { // filter input
+			switch msg.String() {
+			case "enter", "esc":
+				m.typing = false
+			case "backspace":
+				if len(m.filter) > 0 {
+					m.filter = m.filter[:len(m.filter)-1]
+				}
+			default:
+				if len(msg.String()) == 1 {
+					m.filter += msg.String()
+				}
+			}
+			m.cursor = 0
+			return m, nil
+		}
+		if m.mode == "confirm" {
+			if msg.String() == "y" && m.confirmAction != nil {
+				m.toast = m.confirmAction()
+				m.mode = "list"
+				m.reload()
+			} else {
+				m.mode = "list"
+				m.toast = "Cancelled. Nothing happened. The cat respects that."
+			}
+			return m, nil
+		}
+		switch msg.String() {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		case "up", "k":
+			if m.cursor > 0 {
+				m.cursor--
+			}
+		case "down", "j":
+			if m.cursor < len(m.visibleRows())-1 {
+				m.cursor++
+			}
+		case "1", "2", "3", "4", "5":
+			m.view = int(msg.String()[0] - '1')
+			m.cursor = 0
+			m.mode = "list"
+			m.reload()
+		case "/":
+			m.typing = true
+			m.filter = ""
+		case "t":
+			m.theme = (m.theme + 1) % len(themes)
+		case "a":
+			if len(m.visibleRows()) > 0 {
+				r := m.visibleRows()[m.cursor]
+				m.logs = RedactLines(m.provider.LogsFor(r))
+				m.diag = Diagnose(r, m.logs)
+				m.mode = "ask"
+			}
+		case "l":
+			if len(m.visibleRows()) > 0 {
+				m.logs = RedactLines(m.provider.LogsFor(m.visibleRows()[m.cursor]))
+				m.mode = "logs"
+			}
+		case "s": // scale preview (deployments)
+			if views[m.view] == "deployments" && len(m.visibleRows()) > 0 {
+				r := m.visibleRows()[m.cursor]
+				from := 3
+				fmt.Sscanf(r.Ready, "%d/%d", new(int), &from)
+				m.scaleTarget, m.scaleFrom, m.scaleTo = r.Name, from, from+2
+				m.confirmText = fmt.Sprintf("scale deployment/%s  replicas: %d -> %d", r.Name, from, from+2)
+				target, to := r.Name, from+2
+				m.confirmAction = func() string { return m.provider.Scale(target, to) }
+				m.mode = "confirm"
+			}
+		case "x": // delete pod preview
+			if views[m.view] == "pods" && len(m.visibleRows()) > 0 {
+				r := m.visibleRows()[m.cursor]
+				m.confirmText = "delete pod/" + r.Name + "  (it will be recreated by its controller, if it has one)"
+				name := r.Name
+				m.confirmAction = func() string { return m.provider.DeletePod(name) }
+				m.mode = "confirm"
+			}
+		case "?":
+			m.mode = "help"
+		case "esc":
+			m.mode = "list"
+			m.filter = ""
+		}
+	}
+	return m, nil
+}
+
+func (m model) visibleRows() []Row {
+	if m.filter == "" {
+		return m.rows
+	}
+	var out []Row
+	for _, r := range m.rows {
+		if strings.Contains(strings.ToLower(r.Name+r.Status), strings.ToLower(m.filter)) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func statusStyle(t theme, s string) lipgloss.Style {
+	c := t.accent
+	switch {
+	case s == "Running" || s == "Available" || s == "Ready":
+		c = "#8ce99a"
+		if t.stern {
+			c = t.text
+		}
+	case strings.Contains(s, "Crash") || strings.Contains(s, "OOM") || strings.Contains(s, "Err"):
+		c = "#ff8787"
+		if t.stern {
+			c = t.text
+		}
+	case strings.Contains(s, "Pending") || strings.Contains(s, "BackOff"):
+		c = "#ffd43b"
+		if t.stern {
+			c = t.text
+		}
+	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(c))
+}
+
+func (m model) View() string {
+	t := themes[m.theme]
+	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(t.accent)).Render("K67")
+	muted := lipgloss.NewStyle().Foreground(lipgloss.Color(t.muted))
+	var b strings.Builder
+
+	state := "happy"
+	var sel Row
+	if len(m.visibleRows()) > 0 {
+		state = catState(m.visibleRows(), m.cursor)
+		sel = m.visibleRows()[m.cursor]
+	}
+	header := title + muted.Render("  / "+views[m.view]+"   theme: "+t.name+"   "+m.provider.Name())
+	if !t.stern {
+		// Sifu talks: bubble beside the cat, mouth animating on the
+		// tick, slash spinning while he thinks in the Ask panel.
+		bubble := sifuBubble(state, m.spin, sifuSays(state, sel), m.mode == "ask", t)
+		header = bubble + "\n" + header + muted.Render("   "+spinFrame(m.spin))
+	}
+	b.WriteString(header + "\n")
+	b.WriteString(muted.Render(strings.Repeat("─", 78)) + "\n")
+
+	switch m.mode {
+	case "help":
+		b.WriteString("Keys: 1-5 views · j/k move · a Ask K67 · l logs · s scale (deployments)\n")
+		b.WriteString("      x delete pod · t theme · / filter · ? help · esc back · q quit\n")
+		b.WriteString("Every change goes through a preview. y confirms, anything else cancels.\n")
+		b.WriteString("AI in v0.1 is a local rule engine: no network, no keys, Secrets never leave.\n")
+	case "logs":
+		r := m.visibleRows()[m.cursor]
+		b.WriteString("Logs · " + r.Name + "  (redacted locally)\n\n")
+		for _, l := range m.logs {
+			b.WriteString("  " + l + "\n")
+		}
+	case "ask":
+		r := m.visibleRows()[m.cursor]
+		b.WriteString(statusStyle(t, r.Status).Render("● "+r.Status) + "  " + r.Name + "\n\n")
+		b.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(t.accent)).Render("✦ "+m.diag.Title) + "\n")
+		b.WriteString(wordWrap(m.diag.Likely, 74) + "\n\nNext checks (read-only):\n")
+		for _, c := range m.diag.Checks {
+			b.WriteString("  · " + c + "\n")
+		}
+		b.WriteString("\n" + wordWrap(m.diag.Fix, 74) + "\n")
+		b.WriteString(muted.Render("\nSources: "+strings.Join(m.diag.Sources, " · ")) + "\n")
+		b.WriteString(muted.Render("Engine: local rules v0.1 · no data left this machine") + "\n")
+	case "confirm":
+		b.WriteString(lipgloss.NewStyle().Bold(true).Render("Confirm action") + "\n\n")
+		b.WriteString("This is exactly what K67 will do. Nothing has happened yet.\n\n")
+		b.WriteString("  " + m.confirmText + "\n\n")
+		b.WriteString("[y] apply    [any other key] cancel\n")
+		if views[m.view] == "deployments" {
+			b.WriteString(muted.Render(fmt.Sprintf("\nDiff: replicas %d -> %d · Undo: scale back to %d", m.scaleFrom, m.scaleTo, m.scaleFrom)) + "\n")
+		}
+	default: // list
+		rows := m.visibleRows()
+		b.WriteString(fmt.Sprintf("%-34s %-7s %-18s %-9s %-6s %s\n", "NAME", "READY", "STATUS", "RESTARTS", "AGE", "EXTRA"))
+		for i, r := range rows {
+			cur := "  "
+			line := fmt.Sprintf("%-34s %-7s %-18s %-9d %-6s %s", trunc(r.Name, 34), r.Ready, "● "+r.Status, r.Restarts, r.Age, r.Extra)
+			if i == m.cursor {
+				cur = "▸ "
+				line = lipgloss.NewStyle().Background(lipgloss.Color(t.sel)).Render(line)
+			} else {
+				line = statusStyle(t, r.Status).Render("") + line
+			}
+			b.WriteString(cur + line + "\n")
+		}
+		if len(rows) == 0 {
+			b.WriteString(muted.Render("\n  No resources. The cat knocked them off the table. (Or the filter is too narrow.)") + "\n")
+		}
+		if !t.stern && len(rows) > 0 {
+			bad := 0
+			for _, r := range rows {
+				if r.Status != "Running" && r.Status != "Available" && r.Status != "Ready" {
+					bad++
+				}
+			}
+			b.WriteString(muted.Render(fmt.Sprintf("\n%d %s · %d behaving · %d needing a human", len(rows), views[m.view], len(rows)-bad, bad)) + "\n")
+		}
+	}
+
+	if m.typing {
+		b.WriteString("\n/ filter: " + m.filter + "▌\n")
+	}
+	if m.toast != "" {
+		b.WriteString("\n" + lipgloss.NewStyle().Foreground(lipgloss.Color(t.accent)).Render("» "+m.toast) + "\n")
+	}
+	b.WriteString(muted.Render("\n[1-5] views · [a] ask K67 · [l] logs · [s] scale · [x] delete · [t] theme · [/] filter · [?] help · [q] quit"))
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(t.border)).
+		Padding(1, 2).Render(b.String())
+}
+
+func trunc(s string, n int) string {
+	if len(s) > n {
+		return s[:n-1] + "…"
+	}
+	return s
+}
+
+func wordWrap(s string, w int) string {
+	words := strings.Fields(s)
+	var lines []string
+	cur := ""
+	for _, wd := range words {
+		if len(cur)+len(wd)+1 > w {
+			lines = append(lines, cur)
+			cur = wd
+		} else if cur == "" {
+			cur = wd
+		} else {
+			cur += " " + wd
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func main() {
+	demo := flag.Bool("demo", false, "force the demo cluster")
+	ns := flag.String("namespace", "default", "namespace for a real cluster")
+	once := flag.String("once", "", "non-interactive: render one view (pods|deployments|services|nodes|events), or 'diagnose <pod-status>'")
+	flag.Parse()
+
+	p := pickProvider(*demo, *ns)
+	if *once != "" {
+		m := initialModel(p)
+		if strings.HasPrefix(*once, "diagnose") {
+			parts := strings.Fields(*once)
+			status := "CrashLoopBackOff"
+			if len(parts) > 1 {
+				status = parts[1]
+			}
+			d := Diagnose(Row{Name: "example", Status: status, Restarts: 3}, []string{"password=hunter2 token: abc123"})
+			fmt.Printf("%s\n%s\nChecks: %s\nFix: %s\n", d.Title, d.Likely, strings.Join(d.Checks, "; "), d.Fix)
+			fmt.Println("Redaction check:", Redact("password=hunter2 and token: abc123"))
+			return
+		}
+		for i, v := range views {
+			if v == *once {
+				m.view = i
+			}
+		}
+		m.reload()
+		fmt.Println(m.View())
+		return
+	}
+	prog := tea.NewProgram(initialModel(p), tea.WithAltScreen())
+	if _, err := prog.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "k67:", err)
+		os.Exit(1)
+	}
+}

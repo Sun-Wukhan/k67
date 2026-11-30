@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#191521;font-family:"JetBrains Mono","DejaVu Sans Mono",monospace}
+.screen{width:1280px;height:800px;padding:26px;position:relative;overflow:hidden}
+.win{height:100%;border-radius:22px;border:2px solid var(--border);background:var(--bg);color:var(--text);padding:20px 24px;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+/* Puppy Park */
+.puppy{--bg:#221c31;--border:#8b7bb8;--text:#f2edff;--muted:#b8add6;--accent:#ffb86b;--green:#8ce99a;--red:#ff8787;--yellow:#ffd43b;--blue:#74c0fc;--pink:#faa2c1;--sel:#3d3358;--panel:#2b2342}
+/* Cat Cafe */
+.cafe{--bg:#2e1f26;--border:#c98aa6;--text:#fff0f4;--muted:#d8b4c2;--accent:#ffafcc;--green:#95d5b2;--red:#ff8fa3;--yellow:#ffe066;--blue:#a2d2ff;--pink:#ffc8dd;--sel:#4a2c3a;--panel:#3a2731}
+/* Stern */
+.stern{--bg:#161616;--border:#666;--text:#e8e8e8;--muted:#9a9a9a;--accent:#e8e8e8;--green:#bbb;--red:#fff;--yellow:#ddd;--blue:#aaa;--pink:#ccc;--sel:#2c2c2c;--panel:#1e1e1e}
+.top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px dashed var(--border);padding-bottom:14px}
+.logo{font-size:30px;font-weight:800;letter-spacing:1px}
+.logo span{color:var(--accent)}
+.tag{color:var(--muted);font-size:14px;margin-top:4px}
+.meta{text-align:right;font-size:14px;color:var(--muted);line-height:1.55}
+.meta b{color:var(--text)}
+.pill{display:inline-block;padding:2px 12px;border-radius:999px;border:1.5px solid var(--green);color:var(--green);font-size:13px}
+.pill.warn{border-color:var(--yellow);color:var(--yellow)}
+.pill.bad{border-color:var(--red);color:var(--red)}
+.mascot{display:flex;gap:16px;align-items:center}
+.pup{font-size:13px;line-height:1.25;color:var(--accent);white-space:pre}
+.mood{font-size:13px;color:var(--muted)}
+.mood b{color:var(--green);font-size:15px}
+table{width:100%;border-collapse:collapse;margin-top:16px;font-size:15.5px}
+th{text-align:left;color:var(--accent);font-size:13px;letter-spacing:1.5px;padding:8px 10px;border-bottom:1.5px solid var(--border)}
+td{padding:9px 10px;color:var(--text);white-space:nowrap}
+tr.sel td{background:var(--sel);border-radius:6px}
+tr.dim td{color:var(--muted)}
+.ok{color:var(--green)} .bad{color:var(--red)} .warn{color:var(--yellow)}
+.foot{margin-top:auto;border-top:2px dashed var(--border);padding-top:13px;font-size:14px;color:var(--muted);display:flex;justify-content:space-between}
+.keys b{color:var(--text);background:var(--sel);padding:1px 8px;border-radius:6px;font-weight:600}
+.quip{color:var(--accent);margin-top:9px;font-size:14.5px}
+.split{display:flex;gap:18px;margin-top:16px;flex:1;min-height:0}
+.left{flex:1.15} .right{flex:1;background:var(--panel);border:1.5px solid var(--border);border-radius:16px;padding:16px 18px;display:flex;flex-direction:column}
+.right h2{font-size:18px;color:var(--accent);margin-bottom:8px}
+.right p,.right li{font-size:14.5px;line-height:1.55;color:var(--text)}
+.right li{margin-left:18px;margin-bottom:4px}
+.src{font-size:12.5px;color:var(--muted);border-top:1px dashed var(--border);margin-top:auto;padding-top:10px;line-height:1.6}
+.btn{display:inline-block;padding:6px 14px;border-radius:999px;border:1.5px solid var(--accent);color:var(--accent);font-size:13.5px;margin-right:8px}
+.btn.solid{background:var(--accent);color:#221c31;font-weight:700}
+.log{font-size:14.5px;line-height:1.75;margin-top:14px;white-space:pre}
+.log .t{color:var(--muted)} .log .e{color:var(--red)} .log .i{color:var(--blue)} .log .hl{background:#57451f;border-radius:4px;padding:1px 4px}
+.modal{position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);width:640px;background:var(--panel);border:2px solid var(--accent);border-radius:18px;padding:22px 26px;box-shadow:0 24px 60px rgba(0,0,0,.6)}
+.modal h2{font-size:19px;margin-bottom:12px;color:var(--accent)}
+.modal p,.modal li{font-size:14.5px;line-height:1.6}
+.modal li{margin-left:18px}
+.diff{font-size:14px;background:#111;border-radius:10px;padding:12px 14px;margin:12px 0;line-height:1.6;white-space:pre;color:#ddd}
+.diff .minus{color:#ff8787}.diff .plus{color:#8ce99a}
+h1.screen-title{color:#fff}
+</style></head><body>
+
+<!-- SCREEN 1 : HOME / PODS -->
+<div class="screen puppy" id="s1"><div class="win">
+  <div class="top">
+    <div class="mascot">
+      <div class="pup"> /\_/\
+( o.o )
+ > ^ <</div>
+      <div><div class="logo">K<span>67</span></div><div class="tag">K9s brought a dog. This is a cat.</div>
+      <div class="mood"><b>● Happy cat</b> &nbsp;1 wobble, nothing on fire</div></div>
+    </div>
+    <div class="meta"><b>context</b> prod-toronto &nbsp; <b>ns</b> default ▾<br><b>k8s</b> v1.31.4 &nbsp; <span class="pill warn">DEGRADED · 1 POD</span></div>
+  </div>
+  <table>
+    <tr><th>NAME</th><th>READY</th><th>STATUS</th><th>RESTARTS</th><th>AGE</th><th>CPU</th><th>MEM</th><th>NODE</th></tr>
+    <tr><td>web-6f8b9c4d7-a1b2c</td><td>1/1</td><td class="ok">● Running</td><td>0</td><td>3d</td><td>42m</td><td>118Mi</td><td>node-1</td></tr>
+    <tr class="sel"><td>▸ api-7d9f5b6c8-x4k9p</td><td>0/1</td><td class="bad">● CrashLoopBackOff</td><td>14</td><td>2h</td><td>3m</td><td>61Mi</td><td>node-2</td></tr>
+    <tr><td>api-7d9f5b6c8-m2qwe</td><td>1/1</td><td class="ok">● Running</td><td>1</td><td>2h</td><td>210m</td><td>342Mi</td><td>node-3</td></tr>
+    <tr><td>worker-5c4d3b2a-z8rty</td><td>1/1</td><td class="ok">● Running</td><td>0</td><td>5d</td><td>480m</td><td>512Mi</td><td>node-1</td></tr>
+    <tr><td>cache-0</td><td>1/1</td><td class="ok">● Running</td><td>0</td><td>5d</td><td>25m</td><td>96Mi</td><td>node-2</td></tr>
+    <tr><td>billing-8a7b6c5d-p9o8i</td><td>1/1</td><td class="warn">● Running</td><td>3</td><td>1d</td><td>130m</td><td>780Mi</td><td>node-3</td></tr>
+    <tr class="dim"><td>scheduler-6e5f4a3b-u7y6t</td><td>0/1</td><td>○ Pending</td><td>0</td><td>4m</td><td>—</td><td>—</td><td>—</td></tr>
+    <tr><td>docs-4d3c2b1a-l2k3j</td><td>1/1</td><td class="ok">● Running</td><td>0</td><td>7d</td><td>12m</td><td>44Mi</td><td>node-1</td></tr>
+  </table>
+  <div class="quip">api keeps tripping over the same config. Press <b>a</b> and I will explain, gently. &nbsp;·&nbsp; 8 pods · 7 behaving</div>
+  <div class="foot"><div class="keys"><b>:</b> command &nbsp;<b>/</b> filter &nbsp;<b>a</b> ask K67 &nbsp;<b>l</b> logs &nbsp;<b>d</b> describe &nbsp;<b>?</b> help</div><div>AI: on · gpt · 0 tokens</div></div>
+</div></div>
+
+<!-- SCREEN 2 : AI DIAGNOSE -->
+<div class="screen puppy" id="s2"><div class="win">
+  <div class="top">
+    <div class="mascot">
+      <div class="pup"> /\_/\
+( @.@ )
+ &gt; ^ &lt;</div>
+      <div><div class="logo">K<span>67</span> <span style="font-size:17px;color:var(--muted)">/ Ask K67</span></div><div class="tag">diagnose · api-7d9f5b6c8-x4k9p</div>
+      <div class="mood"><b style="color:var(--red)">● Dizzy cat</b> &nbsp;crash loop detected</div></div>
+    </div>
+    <div class="meta"><b>context</b> prod-toronto &nbsp; <b>ns</b> default<br><span class="pill bad">CrashLoopBackOff · 14 RESTARTS</span></div>
+  </div>
+  <div class="split">
+    <div class="left">
+      <p style="font-size:15px;line-height:1.7"><b>Pod</b> api-7d9f5b6c8-x4k9p<br><b>Last state</b> Terminated · Error · exit 1<br><b>Started</b> 12 times in the last 2 hours<br><b>Event</b> Back-off restarting failed container</p>
+      <div class="log"><span class="t">12:04:11</span> starting api server…
+<span class="t">12:04:11</span> <span class="e">FATAL config file not found:</span>
+<span class="t">12:04:11</span> <span class="e">/etc/api/config.yaml</span>
+<span class="t">12:04:12</span> exiting with code 1</div>
+      <p style="margin-top:14px;font-size:14px;color:var(--muted)">ConfigMap <b style="color:var(--text)">api-config</b> exists in this namespace,<br>but it has no key called <b style="color:var(--text)">config.yaml</b>.</p>
+    </div>
+    <div class="right">
+      <h2>✦ Why is this crashing?</h2>
+      <p><b>Most likely:</b> the pod mounts ConfigMap <b>api-config</b> at <b>/etc/api</b>, but the app expects a key named <b>config.yaml</b> that is not in it. It starts, cannot find its config, and exits — 14 times.</p>
+      <p style="margin-top:10px"><b>Next checks (read-only):</b></p>
+      <ul><li>Compare the ConfigMap keys with the volume mount</li><li>Check whether the last deploy renamed the key</li><li>Look at the previous container logs — same error</li></ul>
+      <p style="margin-top:10px"><b>Draft fix:</b> add the missing key, or point the mount at <b>app.yaml</b>, which does exist.</p>
+      <div style="margin-top:14px"><span class="btn solid">Preview fix as diff</span><span class="btn">Show what was sent to AI</span></div>
+      <div class="src">Sources: Pod spec · volumeMounts · ConfigMap api-config (keys only) · Events · last 20 log lines, redacted locally<br>AI: OpenAI · 1,204 tokens · Secrets values: never sent</div>
+    </div>
+  </div>
+  <div class="foot"><div class="keys"><b>Esc</b> back &nbsp;<b>a</b> ask again &nbsp;<b>A</b> view AI payload &nbsp;<b>l</b> full logs</div><div>AI proposes · you confirm · nothing applied yet</div></div>
+</div></div>
+
+<!-- SCREEN 3 : LOGS / CAT CAFE -->
+<div class="screen cafe" id="s3"><div class="win">
+  <div class="top">
+    <div class="mascot">
+      <div class="pup"> /\_/\
+( o.o )
+ > ^ <</div>
+      <div><div class="logo">K<span>67</span> <span style="font-size:17px;color:var(--muted)">/ logs</span></div><div class="tag">theme: Cat Café · the cat is home</div>
+      <div class="mood"><b>● Sniffing the logs…</b></div></div>
+    </div>
+    <div class="meta"><b>pod</b> worker-5c4d3b2a-z8rty<br><b>container</b> worker &nbsp; <span class="pill">FOLLOWING</span></div>
+  </div>
+  <div class="log"><span class="t">16:21:02</span> <span class="i">INFO</span>  job 8841 picked up · queue=emails
+<span class="t">16:21:03</span> <span class="i">INFO</span>  rendered template welcome.html in 41ms
+<span class="t">16:21:03</span> <span class="i">INFO</span>  job 8841 done in 0.9s ✓
+<span class="t">16:21:07</span> <span class="i">INFO</span>  job 8842 picked up · queue=emails
+<span class="hl"><span class="t">16:21:08</span> WARN  smtp timeout after 30s, retry 1/3</span>
+<span class="hl"><span class="t">16:21:38</span> WARN  smtp timeout after 30s, retry 2/3</span>
+<span class="t">16:21:41</span> <span class="e">ERROR</span> job 8842 failed · will requeue in 5m
+<span class="t">16:21:41</span> <span class="i">INFO</span>  job 8843 picked up · queue=receipts
+<span class="t">16:21:42</span> <span class="i">INFO</span>  job 8843 done in 0.4s ✓</div>
+  <div style="background:var(--panel);border:1.5px solid var(--border);border-radius:14px;padding:13px 17px;margin-top:16px;font-size:14.5px;line-height:1.6">
+    <b style="color:var(--accent)">✦ Ask K67 — summarise selection:</b> Email jobs are timing out against the SMTP server, not failing on content. Receipts queue is healthy. This smells like the mail server, not your worker. <span style="color:var(--muted)">(38 lines, redacted locally · 612 tokens)</span>
+  </div>
+  <div class="foot"><div class="keys"><b>space</b> pause &nbsp;<b>/</b> search &nbsp;<b>a</b> explain selection &nbsp;<b>p</b> previous container &nbsp;<b>Esc</b> back</div><div>2 lines selected</div></div>
+</div></div>
+
+<!-- SCREEN 4 : STERN MODE + ACTION PREVIEW -->
+<div class="screen stern" id="s4"><div class="win">
+  <div class="top">
+    <div><div class="logo">K67 <span style="font-size:16px;color:var(--muted)">/ Deployments</span></div><div class="tag">theme: Stern Mode · mascot off · jokes off</div></div>
+    <div class="meta"><b>context</b> prod-toronto &nbsp; <b>ns</b> default<br>k8s v1.31.4</div>
+  </div>
+  <table>
+    <tr><th>NAME</th><th>READY</th><th>UP-TO-DATE</th><th>AVAILABLE</th><th>AGE</th><th>IMAGE</th></tr>
+    <tr class="sel"><td>▸ api</td><td>2/3</td><td>3</td><td>2</td><td>44d</td><td>api:1.42.0</td></tr>
+    <tr><td>web</td><td>3/3</td><td>3</td><td>3</td><td>44d</td><td>web:2.9.1</td></tr>
+    <tr><td>worker</td><td>2/2</td><td>2</td><td>2</td><td>31d</td><td>worker:0.18.3</td></tr>
+    <tr><td>billing</td><td>1/1</td><td>1</td><td>1</td><td>12d</td><td>billing:1.3.0</td></tr>
+  </table>
+  <div class="modal">
+    <h2>Confirm action — scale Deployment / api</h2>
+    <p>This is exactly what K67 will send to the API server.<br>Nothing has happened yet.</p>
+    <div class="diff"><span class="minus">- replicas: 3</span>
+<span class="plus">+ replicas: 5</span></div>
+    <p>Effect: 2 new pods will be scheduled. Undo: scale back to 3.<br>Drafted by: <b>AI suggestion, reviewed by you</b></p>
+    <div style="margin-top:14px"><span class="btn solid" style="background:#e8e8e8;border-color:#e8e8e8;color:#111">y — apply</span><span class="btn" style="border-color:#888;color:#e8e8e8">Esc — cancel</span></div>
+  </div>
+  <div class="foot"><div class="keys"><b>s</b> scale &nbsp;<b>r</b> restart &nbsp;<b>d</b> describe &nbsp;<b>t</b> theme &nbsp;<b>?</b> help</div><div>AI: off for this cluster (policy file)</div></div>
+</div></div>
+
+</body></html>
