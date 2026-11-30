@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -155,11 +156,31 @@ type model struct {
 	speechLine    string
 	speechN       int
 	purrs         int
-	w, h          int
+	// LLM (v0.4)
+	llm        LLMProvider
+	llmNote    string
+	askPayload string
+	llmAnswer  string
+	llmErr     string
+	thinking   bool
+	w, h       int
+}
+
+type llmMsg struct {
+	text string
+	err  error
+}
+
+func llmCmd(p LLMProvider, payload string) tea.Cmd {
+	return func() tea.Msg {
+		text, err := p.Complete(context.Background(), llmSystemPrompt, askQuestion+"\n\n"+payload)
+		return llmMsg{text: text, err: err}
+	}
 }
 
 func initialModel(p Provider) model {
 	m := model{provider: p, mode: "list", speechN: 10000, purrs: loadPurrs()}
+	m.llm, m.llmNote = NewLLM(LoadLLMConfig())
 	m.reload()
 	return m
 }
@@ -175,6 +196,14 @@ func (m model) Init() tea.Cmd { return tick() }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case llmMsg:
+		m.thinking = false
+		if msg.err != nil {
+			m.llmErr = msg.err.Error()
+		} else {
+			m.llmAnswer = msg.text
+		}
+		return m, nil
 	case tickMsg:
 		m.spin++
 		// Typewriter: if Sifu's line changed, start typing it again.
@@ -208,6 +237,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.cursor = 0
+			return m, nil
+		}
+		if m.mode == "askpreview" {
+			if msg.String() == "enter" && m.llm != nil {
+				m.mode, m.thinking = "ask", true
+				m.llmAnswer, m.llmErr = "", ""
+				return m, llmCmd(m.llm, m.askPayload)
+			}
+			m.mode = "ask" // declined: local playbook only, nothing sent
 			return m, nil
 		}
 		if m.mode == "confirm" {
@@ -255,7 +293,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				r := m.visibleRows()[m.cursor]
 				m.logs = RedactLines(m.provider.LogsFor(r))
 				m.diag = Diagnose(r, m.logs)
-				m.mode = "ask"
+				m.askPayload = BuildAskContext(r, m.logs, m.diag)
+				m.llmAnswer, m.llmErr = "", ""
+				if m.llm != nil {
+					m.mode = "askpreview" // show exactly what will be sent first
+				} else {
+					m.mode = "ask"
+				}
 			}
 		case "l":
 			if len(m.visibleRows()) > 0 {
@@ -342,7 +386,7 @@ func (m model) View() string {
 	if !t.stern {
 		// Sifu talks: bubble beside the cat, mouth animating on the
 		// tick, slash spinning while he thinks in the Ask panel.
-		bubble := sifuBubble(state, m.spin, sifuSays(state, sel), m.mode == "ask", t, m.speechN, m.spinnerSet, m.theme)
+		bubble := sifuBubble(state, m.spin, sifuSays(state, sel), m.thinking, t, m.speechN, m.spinnerSet, m.theme)
 		header = bubble + "\n" + header + muted.Render("   "+spinnerFrame(m.spinnerSet, m.spin))
 	}
 	b.WriteString(header + "\n")
@@ -355,6 +399,14 @@ func (m model) View() string {
 		b.WriteString("      / filter · ? help · esc back · q quit · (try filtering for a dog)\n")
 		b.WriteString("Every change goes through a preview. y confirms, anything else cancels.\n")
 		b.WriteString("AI in v0.1 is a local rule engine: no network, no keys, Secrets never leave.\n")
+	case "askpreview":
+		b.WriteString(lipgloss.NewStyle().Bold(true).Render("Ask K67 — review before sending") + "\n\n")
+		b.WriteString("Provider: " + m.llm.Name() + "\n")
+		b.WriteString(muted.Render("This is exactly what will be sent. It was redacted locally. Secrets values are never part of it.") + "\n\n")
+		for _, l := range strings.Split(m.askPayload, "\n") {
+			b.WriteString("  " + l + "\n")
+		}
+		b.WriteString("\n[enter] send it    [esc] cancel — local playbook only, nothing leaves this machine\n")
 	case "logs":
 		r := m.visibleRows()[m.cursor]
 		b.WriteString("Logs · " + r.Name + "  (redacted locally)\n\n")
@@ -371,7 +423,18 @@ func (m model) View() string {
 		}
 		b.WriteString("\n" + wordWrap(m.diag.Fix, 74) + "\n")
 		b.WriteString(muted.Render("\nSources: "+strings.Join(m.diag.Sources, " · ")) + "\n")
-		b.WriteString(muted.Render("Engine: local rules v0.1 · no data left this machine") + "\n")
+		if m.thinking {
+			b.WriteString("\n" + spinnerFrame(m.spinnerSet, m.spin) + " Sifu is thinking…\n")
+		} else if m.llmErr != "" {
+			b.WriteString("\nLLM call failed: " + m.llmErr + "\nThe local playbook above still applies.\n")
+		} else if m.llmAnswer != "" && m.llm != nil {
+			b.WriteString("\n" + lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(t.accent)).Render("✦ Sifu, via "+m.llm.Name()+":") + "\n")
+			b.WriteString(wordWrap(m.llmAnswer, 74) + "\n")
+		} else if m.llm != nil {
+			b.WriteString(muted.Render("\nLLM: "+m.llm.Name()+" configured — press a again to consult it") + "\n")
+		} else {
+			b.WriteString(muted.Render("\nEngine: local rules · "+m.llmNote) + "\n")
+		}
 	case "confirm":
 		b.WriteString(lipgloss.NewStyle().Bold(true).Render("Confirm action") + "\n\n")
 		b.WriteString("This is exactly what K67 will do. Nothing has happened yet.\n\n")
@@ -462,6 +525,23 @@ func main() {
 		n := petSifu()
 		fmt.Println(cat("happy", false))
 		fmt.Printf("You pet Sifu. He allows it. Purrs: %d\n", n)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "llm-check" {
+		cfg := LoadLLMConfig()
+		key := "no"
+		if cfg.APIKey != "" {
+			key = "yes (value not shown)"
+		}
+		if cfg.Provider == "ollama" {
+			key = "not needed (local)"
+		}
+		fmt.Printf("provider: %s\nmodel:    %s\nbase_url: %s\napi_key:  %s\n", cfg.Provider, cfg.Model, cfg.BaseURL, key)
+		if p, note := NewLLM(cfg); p != nil {
+			fmt.Println("status:   ready —", p.Name())
+		} else {
+			fmt.Println("status:   not configured —", note)
+		}
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "meow" {

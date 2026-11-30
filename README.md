@@ -13,7 +13,7 @@ when it is happy.
 
 ## Status
 
-v0.3.0 — Fun Pack, 2026-11-30. (v0.2.0 Sifu edition, v0.1 built 2026-11-27.) Working TUI, demo cluster built in, real
+v0.4.0 — Real LLM support, 2026-11-30. (v0.3 Fun Pack, v0.2 Sifu edition, v0.1 built 2026-11-27.) Working TUI, demo cluster built in, real
 clusters through your existing `kubectl` when one is reachable.
 
 ## Run it
@@ -66,6 +66,47 @@ the slash spins beside him: `/ - \ |`.
 States: `( o.o )` purring, `( @.@ )` dizzy (crash loops), `( -.- ) zZ`
 sleepy, `( O.O )` alarmed. Stern Mode hides Sifu and the jokes,
 for screen shares and serious rooms.
+
+## Use your own LLM (v0.4)
+
+Ask K67 can consult **your** model. K67 has no server and no keys of
+its own: requests go directly from your machine to the provider you
+choose, and the context is redacted locally before anything is sent.
+
+```sh
+# Local model, no key at all (Ollama running on your machine)
+K67_LLM=ollama ./k67
+
+# OpenAI
+K67_LLM=openai OPENAI_API_KEY=sk-... ./k67
+
+# Anthropic
+K67_LLM=anthropic ANTHROPIC_API_KEY=sk-ant-... ./k67
+
+# Any OpenAI-compatible endpoint (vLLM, LM Studio, a company gateway)
+K67_LLM=compatible K67_LLM_BASE_URL=https://your-endpoint/v1 K67_LLM_API_KEY=... ./k67
+```
+
+Or persist it in `~/.k67/config.yaml`:
+
+```yaml
+llm: ollama
+model: llama3.1
+# base_url: http://localhost:11434
+# api_key: ...        # or use the env vars above
+```
+
+Environment variables win over the file. `K67_MODEL` picks the model.
+Check your setup any time with `./k67 llm-check` — it prints the
+provider, model, and whether a key is present. Never the key.
+
+**The flow:** press `a` and K67 first shows you *exactly what will be
+sent* (already redacted). Enter sends it, Esc keeps everything local.
+Sifu thinks (spinner turning), the answer comes back grounded in the
+context, and the local playbook is always shown as the fallback. The
+LLM never sees your kubeconfig, never holds cluster credentials, and
+never executes anything. No LLM configured? The local playbooks work
+exactly as before.
 
 ## The Fun Pack (v0.3)
 
