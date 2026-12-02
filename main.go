@@ -138,6 +138,7 @@ type model struct {
 	view     int
 	rows     []Row
 	cursor   int
+	top      int // first visible row: the list renders a window, not everything
 	theme    int
 	mode     string // list | ask | logs | confirm | help | filter
 	diag     Diagnosis
@@ -190,6 +191,7 @@ func (m *model) reload() {
 	if m.cursor >= len(m.rows) {
 		m.cursor = 0
 	}
+	m.clampTop()
 }
 
 func (m model) Init() tea.Cmd { return tick() }
@@ -218,6 +220,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tick()
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		m.clampTop()
 	case tea.KeyMsg:
 		if m.typing { // filter input
 			switch msg.String() {
@@ -237,6 +240,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.cursor = 0
+			m.top = 0
+			m.clampTop()
 			return m, nil
 		}
 		if m.mode == "askpreview" {
@@ -266,13 +271,40 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor > 0 {
 				m.cursor--
 			}
+			m.clampTop()
 		case "down", "j":
 			if m.cursor < len(m.visibleRows())-1 {
 				m.cursor++
 			}
+			m.clampTop()
+		case "pgdown":
+			m.cursor += m.pageSize()
+			if max := len(m.visibleRows()) - 1; m.cursor > max {
+				m.cursor = max
+			}
+			if m.cursor < 0 {
+				m.cursor = 0
+			}
+			m.clampTop()
+		case "pgup":
+			m.cursor -= m.pageSize()
+			if m.cursor < 0 {
+				m.cursor = 0
+			}
+			m.clampTop()
+		case "home", "g":
+			m.cursor = 0
+			m.clampTop()
+		case "end", "G":
+			m.cursor = len(m.visibleRows()) - 1
+			if m.cursor < 0 {
+				m.cursor = 0
+			}
+			m.clampTop()
 		case "1", "2", "3", "4", "5":
 			m.view = int(msg.String()[0] - '1')
 			m.cursor = 0
+			m.top = 0
 			m.mode = "list"
 			m.reload()
 		case "/":
@@ -280,6 +312,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.filter = ""
 		case "t":
 			m.theme = (m.theme + 1) % len(themes)
+			m.clampTop() // Stern is compact: the page size changes with the theme
 		case "v": // spinner zoo
 			m.spinnerSet = (m.spinnerSet + 1) % len(spinners)
 			m.toast = "Spinner: " + spinnerName(m.spinnerSet) + ". Sifu approves."
@@ -330,6 +363,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "esc":
 			m.mode = "list"
 			m.filter = ""
+			m.clampTop()
 		}
 	}
 	return m, nil
@@ -346,6 +380,72 @@ func (m model) visibleRows() []Row {
 		}
 	}
 	return out
+}
+
+// compact reports whether the tall header (Sifu's speech bubble) must
+// collapse to a single title line: Stern Mode has no cat to show, and
+// a short terminal — an editor's integrated panel, say — cannot
+// afford the bubble's six lines.
+func (m model) compact() bool {
+	return themes[m.theme].stern || (m.h > 0 && m.h < 24)
+}
+
+// pageSize is how many list rows fit on screen at once. The frame's
+// chrome is reserved first: border and padding, the header (bubble in
+// normal mode, one line in compact), the separator, the table header,
+// and the summary/footer block. Unknown height (before the first
+// resize, and in --once mode) means everything fits: print all rows.
+func (m model) pageSize() int {
+	if m.h <= 0 {
+		return 1 << 30
+	}
+	reserve := 19
+	if m.compact() {
+		reserve = 14
+	}
+	if n := m.h - reserve; n >= 1 {
+		return n
+	}
+	return 1
+}
+
+// window returns the [start, end) slice of n rows to render: the
+// stored scroll offset corrected so it stays in range and the cursor
+// row is always inside the window.
+func (m model) window(n int) (int, int) {
+	ps := m.pageSize()
+	top := m.top
+	if maxTop := n - ps; top > maxTop {
+		top = maxTop
+	}
+	if top < 0 {
+		top = 0
+	}
+	if m.cursor < top {
+		top = m.cursor
+	}
+	if m.cursor >= top+ps {
+		top = m.cursor - ps + 1
+	}
+	end := top + ps
+	if end > n {
+		end = n
+	}
+	return top, end
+}
+
+// clampTop stores the corrected scroll offset after any cursor move,
+// view switch, filter change, reload or resize, so the cursor can
+// never wander into rows that are not on screen.
+func (m *model) clampTop() {
+	rows := len(m.visibleRows())
+	if m.cursor >= rows {
+		m.cursor = rows - 1
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+	m.top, _ = m.window(rows)
 }
 
 func statusStyle(t theme, s string) lipgloss.Style {
@@ -382,8 +482,28 @@ func (m model) View() string {
 		state = catState(m.visibleRows(), m.cursor)
 		sel = m.visibleRows()[m.cursor]
 	}
-	header := title + muted.Render("  / "+views[m.view]+"   theme: "+t.name+"   "+m.provider.Name())
-	if !t.stern {
+	plain := "K67  / " + views[m.view] + "   theme: " + t.name + "   " + m.provider.Name()
+	header := title + muted.Render(strings.TrimPrefix(plain, "K67"))
+	if m.compact() {
+		// Short terminal (or Stern): no bubble. The header is the one
+		// title line, and outside Stern, Sifu's current one-liner
+		// rides along on it, trimmed to what the terminal can show.
+		if !t.stern {
+			line := sifuSays(state, sel)
+			if m.w > 0 {
+				room := m.w - len([]rune(plain)) - len([]rune("   · Sifu: ")) - 5 // frame border + padding
+				switch {
+				case room < 4:
+					line = ""
+				case len([]rune(line)) > room:
+					line = string([]rune(line)[:room-1]) + "…"
+				}
+			}
+			if line != "" {
+				header += muted.Render("   · Sifu: " + line)
+			}
+		}
+	} else {
 		// Sifu talks: bubble beside the cat, mouth animating on the
 		// tick, slash spinning while he thinks in the Ask panel.
 		bubble := sifuBubble(state, m.spin, sifuSays(state, sel), m.thinking, t, m.speechN, m.spinnerSet, m.theme)
@@ -394,7 +514,7 @@ func (m model) View() string {
 
 	switch m.mode {
 	case "help":
-		b.WriteString("Keys: 1-5 views · j/k move · a Ask K67 · l logs · s scale (deployments)\n")
+		b.WriteString("Keys: 1-5 views · j/k move · pgup/pgdn page · g/G top/bottom · a Ask K67 · l logs · s scale (deployments)\n")
 		b.WriteString("      x delete pod · t theme · v spinner zoo · p pet Sifu · m meow\n")
 		b.WriteString("      / filter · ? help · esc back · q quit · (try filtering for a dog)\n")
 		b.WriteString("Every change goes through a preview. y confirms, anything else cancels.\n")
@@ -451,7 +571,9 @@ func (m model) View() string {
 		} else {
 			b.WriteString(fmt.Sprintf("%-34s %-7s %-18s %-9s %-6s %s\n", "NAME", "READY", "STATUS", "RESTARTS", "AGE", "EXTRA"))
 		}
-		for i, r := range rows {
+		start, end := m.window(len(rows))
+		for i := start; i < end; i++ {
+			r := rows[i]
 			cur := "  "
 			line := fmt.Sprintf("%-34s %-7s %-18s %-9d %-6s %s", trunc(r.Name, 34), r.Ready, "● "+r.Status, r.Restarts, r.Age, r.Extra)
 			if isPods {
@@ -467,6 +589,9 @@ func (m model) View() string {
 		}
 		if len(rows) == 0 {
 			b.WriteString(muted.Render("\n  No resources. The cat knocked them off the table. (Or the filter is too narrow.)") + "\n")
+		}
+		if start > 0 || end < len(rows) {
+			b.WriteString(muted.Render(fmt.Sprintf("rows %d-%d of %d · pgup/pgdn scrolls", start+1, end, len(rows))) + "\n")
 		}
 		if !t.stern && len(rows) > 0 {
 			bad := 0
@@ -488,7 +613,7 @@ func (m model) View() string {
 	if m.toast != "" {
 		b.WriteString("\n" + lipgloss.NewStyle().Foreground(lipgloss.Color(t.accent)).Render("» "+m.toast) + "\n")
 	}
-	b.WriteString(muted.Render("\n[1-5] views · [a] ask · [l] logs · [s] scale · [x] delete · [t] theme · [v] spinner · [p] pet Sifu · [m] meow · [/] filter · [q] quit"))
+	b.WriteString(muted.Render("\n[1-5] views · [a] ask · [l] logs · [s] scale · [x] delete · [t] theme · [v] spinner · [p] pet Sifu · [m] meow · [/] filter · [pgup/pgdn] page · [q] quit"))
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(t.border)).
 		Padding(1, 2).Render(b.String())
 }

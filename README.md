@@ -13,8 +13,23 @@ when it is happy.
 
 ## Status
 
-v0.4.0 — Real LLM support, 2026-11-30. (v0.3 Fun Pack, v0.2 Sifu edition, v0.1 built 2026-11-27.) Working TUI, demo cluster built in, real
+v0.5.0 — Scrolling + compact header, 2026-12-01. (v0.4 Real LLM support, v0.3 Fun Pack, v0.2 Sifu edition, v0.1 built 2026-11-27.) Working TUI, demo cluster built in, real
 clusters through your existing `kubectl` when one is reachable.
+
+## Just run it: k67
+
+```sh
+k67
+```
+
+Bare `k67` opens the interactive console, like k9s: you land in the
+pods view and drive everything from the keyboard. No Kubernetes
+context found? It automatically uses the built-in demo cluster, so
+it works on any machine. `1`–`5` switch views, `j`/`k` and
+`pgup`/`pgdn` scroll, `q` quits. `--once <view>` remains the
+one-shot scripting mode (print one view and exit). Short terminals —
+an editor's integrated panel, say — are handled automatically: the
+header compacts to one line and the list becomes a scrolling window.
 
 ## Run it
 
@@ -43,6 +58,8 @@ go test ./...
 | --- | --- |
 | `1`–`5` | Pods / Deployments / Services / Nodes / Events |
 | `j` / `k` | Move |
+| `PgUp` / `PgDn` | Move by a page (the list scrolls in short terminals) |
+| `g` / `G` | Jump to first / last row |
 | `a` | Ask K67 — diagnose the selected resource |
 | `l` | Logs (redacted locally before display) |
 | `s` | Scale a Deployment — preview first, `y` to confirm |
